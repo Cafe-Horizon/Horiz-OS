@@ -1,0 +1,99 @@
+name: Kernel Update
+
+# Automatically tracks Linux kernel point releases for the series
+# pinned in build_config.ini. See docs/kernel-update.md for the
+# design, in particular the policy for series changes (7.3 -> 7.4),
+# which are never applied automatically.
+
+on:
+  schedule:
+    # Daily at 04:27 UTC. Kernel stable point releases appear roughly
+    # weekly, so a daily check keeps the delay under a day without
+    # polling kernel.org excessively.
+    - cron: '27 4 * * *'
+  workflow_dispatch:
+    inputs:
+      target_version:
+        description: 'Optional same-series version to apply (e.g. 7.3.8). Empty = latest in series from kernel.org.'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  issues: write
+  actions: write
+
+concurrency:
+  group: kernel-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Detect latest kernel in current series
+        id: detect
+        run: |
+          if [ -n "${{ inputs.target_version }}" ]; then
+            python3 scripts/update_kernel.py --target-version "${{ inputs.target_version }}"
+          else
+            python3 scripts/update_kernel.py
+          fi
+
+      - name: Report a series change as an issue
+        if: steps.detect.outputs.series_change == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          title="Kernel series change available: ${{ steps.detect.outputs.series_candidate }}"
+          existing=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq 'length')
+          if [ "$existing" = "0" ]; then
+            gh issue create --title "$title" --body "kernel.org now lists ${{ steps.detect.outputs.series_candidate }} as the latest stable kernel, while this repository stays on the ${{ steps.detect.outputs.old_version }} series.
+
+          Series changes are not applied automatically (see docs/kernel-update.md): a new series is a feature release, and the previous series may still receive point releases or move to longterm maintenance. A maintainer decides whether and when to move series, then updates build_config.ini in a normal pull request."
+          fi
+          echo "Series change detected; issue reported, no automatic update." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Nothing to do
+        if: steps.detect.outputs.updated != 'true'
+        run: echo "Kernel is already at ${{ steps.detect.outputs.old_version }} (latest in its series). Nothing to update." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Bump OS patch version
+        if: steps.detect.outputs.updated == 'true'
+        id: bump
+        run: python3 scripts/bump_os_version.py
+
+      - name: Commit, tag and push
+        if: steps.detect.outputs.updated == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add build_config.ini horiz-core/Cargo.toml horiz-core/Cargo.lock
+          git commit -m "chore(kernel): update Linux kernel to ${{ steps.detect.outputs.new_version }}
+
+          Automated kernel update from ${{ steps.detect.outputs.old_version }} to ${{ steps.detect.outputs.new_version }} (kernel.org releases.json). OS version bumped to ${{ steps.bump.outputs.new_os_version }} for the release."
+          git push origin HEAD:main
+          git tag "${{ steps.bump.outputs.tag }}"
+          git push origin "${{ steps.bump.outputs.tag }}"
+
+      - name: Start the build and release pipeline
+        if: steps.detect.outputs.updated == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # A tag pushed with GITHUB_TOKEN does not trigger other
+          # workflows, so start docker-publish explicitly.
+          # workflow_dispatch is the exception to that rule.
+          # docker-publish builds every architecture (including the
+          # kernel), pushes the GHCR image, and creates the GitHub
+          # Release only after the build and merge jobs succeed.
+          # If the build fails, no release is created and the failed
+          # run is the visible record.
+          gh workflow run docker-publish.yml --ref "${{ steps.bump.outputs.tag }}"
+          {
+            echo "Kernel updated to ${{ steps.detect.outputs.new_version }}."
+            echo "Release pipeline started for tag ${{ steps.bump.outputs.tag }} (docker-publish)."
+          } >> "$GITHUB_STEP_SUMMARY"
