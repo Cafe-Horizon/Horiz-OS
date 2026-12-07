@@ -31,23 +31,6 @@ jobs:
             arch: aarch64
             asset_suffix: arm64
           - os: ubuntu-latest
-            platform: linux/ppc64le
-            arch: powerpc64le
-            asset_suffix: ppc64le
-          - os: ubuntu-latest
-            platform: linux/s390x
-            arch: s390x
-            asset_suffix: s390x
-            use_nightly: true
-          # Ubuntu 26.04 (ubuntu-latest) no longer ships a mips64el cross GCC
-          # (only binutils remains), so this job stays on 24.04 where
-          # gcc-mips64el-linux-gnuabi64 is available.
-          - os: ubuntu-24.04
-            platform: linux/mips64le
-            arch: mips64el
-            asset_suffix: mips64el
-            use_nightly: true
-          - os: ubuntu-latest
             platform: linux/riscv64
             arch: riscv64
             asset_suffix: riscv64
