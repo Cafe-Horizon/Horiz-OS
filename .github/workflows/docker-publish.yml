@@ -160,7 +160,7 @@ jobs:
           mv horiz-rootfs.tar.gz horiz-rootfs-${{ matrix.asset_suffix }}.tar.gz
           
           # ISO (if exists)
-          if [ -f "horiz-${{ env.ARCH }}.iso" ]; then
+          if [ -f "horiz-${{ env.ARCH }}.iso" ] && [ "${{ env.ARCH }}" != "${{ matrix.asset_suffix }}" ]; then
             mv horiz-${{ env.ARCH }}.iso horiz-${{ matrix.asset_suffix }}.iso
           fi
 
